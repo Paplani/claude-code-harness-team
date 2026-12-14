@@ -50,15 +50,15 @@ def hc(msg):
     return script("handoff-commit.py", msg, merge=True, cwd=v.P)
 
 
-def merge_pr(br, squash=False):
-    """GitHub에서 PR을 merge한 것처럼 원격의 main에 넣는다"""
+def merge_pr(br, squash=False, to="main", remote=None):
+    """GitHub에서 PR을 merge한 것처럼 원격의 base(to)에 넣는다"""
     m = t("merger." + str(time.time_ns()))
-    run(["git", "clone", "-q", TEAM["remote"], m], merge=True)
+    run(["git", "clone", "-q", "-b", to, remote or TEAM["remote"], m], merge=True)
     if squash:
         tg(m, "merge", "-q", "--squash", "origin/" + br); tg(m, "-c", "user.name=GitHub", "commit", "-qm", br + " (squash)")
     else:
         tg(m, "-c", "user.name=GitHub", "merge", "-q", "--no-ff", "-m", "Merge " + br, "origin/" + br)
-    return tg(m, "push", "-q", "origin", "HEAD:main").rc
+    return tg(m, "push", "-q", "origin", "HEAD:" + to).rc
 
 
 def review_file(lens, name, body, sha=None):
@@ -468,6 +468,17 @@ class _Stub:
     def statuses(self): return [(pth.rsplit("/", 1)[1], b["state"], b["context"]) for m, pth, b in self.calls if m == "POST" and "/statuses/" in pth]
 
 
+def _ci_run(ci, event, payload, answers):
+    """Actions가 base를 체크아웃한 폴더(ci)에서 team-check.py ci를 돌린다 → (R, 가짜 서버)"""
+    st = _Stub(answers); write(t("event.json"), json.dumps(payload)); write(t("summary.md"), "")
+    try:
+        r = py(os.path.join(ci, ".claude/scripts/team-check.py"), "ci", merge=True, cwd=ci, env={
+            "GITHUB_API_URL": st.url, "GITHUB_TOKEN": "x", "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": t("event.json"),
+            "GITHUB_STEP_SUMMARY": t("summary.md"), "GITHUB_RUN_ID": "7"})
+    finally: st.close()
+    return r, st
+
+
 def sec_팀_PR_검사():
     remote, B = TEAM["remote"], TEAM["B"]
     head = cap(tg(B, "rev-parse", "feat/login").out); other = cap(tg(B, "rev-parse", "feat/signup").out)
@@ -477,14 +488,7 @@ def sec_팀_PR_검사():
     base = cap(tg(ci, "rev-parse", "HEAD").out)
     pr = lambda n, ref, sha, repo="o/r", to="main": {"number": n, "head": {"sha": sha, "ref": ref, "repo": {"full_name": repo}}, "base": {"ref": to}}
 
-    def ci_run(event, payload, answers):
-        st = _Stub(answers); write(t("event.json"), json.dumps(payload)); write(t("summary.md"), "")
-        try:
-            r = py(os.path.join(ci, ".claude/scripts/team-check.py"), "ci", merge=True, cwd=ci, env={
-                "GITHUB_API_URL": st.url, "GITHUB_TOKEN": "x", "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": t("event.json"),
-                "GITHUB_STEP_SUMMARY": t("summary.md"), "GITHUB_RUN_ID": "7"})
-        finally: st.close()
-        return r, st
+    ci_run = lambda event, payload, answers: _ci_run(ci, event, payload, answers)
 
     ref_ok = {"/git/ref/heads/main": (200, {"object": {"sha": base}}), "/statuses/": (201, {})}
     r, st = ci_run("pull_request_target", {"pull_request": pr(1, "feat/login", head)}, ref_ok)
@@ -580,10 +584,106 @@ def sec_팀_PR_검사():
     want(r.rc, 0, f"커밋이 되면 끝낸다: {r.out[-300:]}"); has(r.out, "[경고] W1", "설정 파일 변경은 경고로 보인다")
 
 
+def sec_팀_develop_구조():
+    """base를 develop으로, release를 main으로 둔 팀(작업은 develop에 모으고 main으로는 출시 PR만 간다)"""
+    fresh()
+    HJ = p(".claude/harness.json")
+    setv = lambda **kw: json_edit(HJ, lambda c: c.update(team=dict({"base": "develop", "maintainer": "kim-lead", "deputy": "lee-dep"}, **kw)))
+    shutil.copy(os.path.join(SRC, ".claude/handoff/_성공기준.md"), p(".claude/handoff"))
+    git("branch", "-M", "main"); git("config", "user.name", "김관리"); git("config", "user.email", "a@t")
+    # 설정 검사
+    setv(release="develop")
+    r = script("setup.py", "--check", merge=True)
+    want(r.rc, 1, "release가 base와 같으면 걸린다"); has(r.out, "team.release는 team.base와 다른 브랜치", "같은 브랜치 안내")
+    for val in ("rel ease", "", 5, ["main"]):
+        setv(release=val)
+        r = script("setup.py", "--check", merge=True)
+        want(r.rc, 1, f"release가 {json.dumps(val)}이면 걸린다"); has(r.out, "team.release에 출시 브랜치 이름", f"release {json.dumps(val)} 안내")
+    setv(release=None)
+    hasnt(script("setup.py", "--check", merge=True).out, "team.release", "release가 null이면 없는 것으로 본다")
+    setv()
+    r = script("setup.py", merge=True)
+    want(r.rc, 0, f"release 없이 base만 develop: setup.py가 돈다: {r.out[-300:]}")
+    WF = p(".github/workflows/harness-team.yml")
+    has(read(WF), "    branches: [develop]\n  push:\n    branches: [develop]\n", "release가 없으면 워크플로는 base로 가는 PR만 본다")
+    hasnt(r.out, "harness-team-release", "release가 없으면 출시 안내가 없다")
+    setv(release="main")
+    r = script("setup.py", "--check", merge=True)
+    want(r.rc, 1, "release를 더했는데 워크플로가 옛것이면 걸린다"); has(r.out, "team.base나 team.release를 바꿨으면", "워크플로를 다시 만들라는 안내")
+    os.remove(WF)
+    r = script("setup.py", merge=True)
+    want(r.rc, 0, f"release를 더하고 setup.py를 다시 돌린다: {r.out[-300:]}")
+    has(read(WF), "    branches: [develop, main]\n  push:\n    branches: [develop]\n", "워크플로는 base와 release로 가는 PR에서 돈다(push는 base만)")
+    has(read(WF), "          ref: develop\n", "워크플로는 base(develop)의 스크립트로 돈다")
+    has(r.out, "필수 상태 검사에 harness-team-release", "출시 브랜치 보호 안내"); has(r.out, "Create a merge commit", "출시 PR의 병합 방식 안내")
+    has(r.out, "develop 브랜치 보호", "base 보호 안내는 develop으로 나온다"); has(r.out, "기본 브랜치", "기본 브랜치를 base로 두라는 안내")
+    want(script("setup.py", "--check", merge=True).rc, 0, "만든 뒤에는 --check 통과")
+    commit("하네스 설치(팀 방식, develop 구조)")
+    remote = t("remote-dev." + str(time.time_ns()) + ".git")
+    run(["git", "init", "-q", "--bare", "-b", "develop", remote], merge=True)
+    git("remote", "add", "origin", remote); git("branch", "develop")
+    want(tg(v.P, "push", "-q", "-u", "origin", "main").rc, 0, "main을 올린다"); want(tg(v.P, "push", "-q", "origin", "develop").rc, 0, "develop을 올린다")
+
+    # 출시 브랜치(main)와 base(develop)에서는 쓰지 못한다
+    want(wr(p("docs/x.md")), 2, "출시 브랜치(main)에서는 쓰지 않는다"); has(read(t("e")), "이 브랜치는 작업이 아닙니다(main)", "출시 브랜치 안내")
+    want(sh_("git commit --allow-empty -m x"), 2, "출시 브랜치에서는 커밋하지 않는다")
+    git("switch", "-q", "develop"); tg(v.P, "branch", "-q", "-u", "origin/develop")
+    want(wr(p("docs/x.md")), 2, "base(develop)에서는 쓰지 않는다"); has(read(t("e")), "develop에서는 작업하지 않습니다", "base 안내")
+
+    # 작업은 develop에서 갈라지고 develop의 승인 상태를 받는다
+    r = tk("start", "common/req", "--title", "요구사항")
+    want(r.rc, 0, f"공통 작업을 시작한다: {r.out[-300:]}")
+    want(cap(tg(v.P, "merge-base", "HEAD", "origin/develop").out), cap(tg(v.P, "rev-parse", "origin/develop").out), "작업 브랜치는 develop에서 갈라진다")
+    write(p("요구사항.md"), "# 요구사항\n\n- 로그인\n")
+    want(hc("요구사항 초안").rc, 0, "공통 작업의 인계 커밋")
+    r = tk("finish")
+    want(r.rc, 0, f"요구사항 작업을 끝낸다(끝내기 전 검사가 develop을 기준으로 돈다): {r.out[-400:]}")
+    tg(v.P, "push", "-q", "-u", "origin", "common/req"); want(merge_pr("common/req", to="develop", remote=remote), 0, "요구사항 PR을 develop에 merge")
+    r = tk("switch", "develop")
+    want(r.rc, 0, f"develop으로 옮긴다: {r.out[-200:]}"); tg(v.P, "pull", "-q", "--ff-only")
+    want(cap(tg(v.P, "rev-parse", "origin/main:요구사항.md").out) == cap(tg(v.P, "rev-parse", "origin/develop:요구사항.md").out), False, "develop에 들어간 것은 main에 아직 없다")
+    r = tk("start", "feat/login", "--title", "로그인")
+    want(r.rc, 0, f"기능 작업을 시작한다: {r.out[-300:]}")
+    has(read(p(APPROVALS)), "| 관문 ⓪ | 승인 | 없음 | develop@", "develop의 요구사항이 관문 ⓪ 승인으로 옮겨진다(표시도 develop)")
+    want(wr(p("backend/app.py")), 2, "설계가 develop에 없으면 코드는 잠겨 있다"); has(read(t("e")), "설계가 아직 develop에 없거나", "설계 확인 안내가 develop을 말한다")
+    has(start("startup"), "develop의 변경을 받는 일은", "시작글이 develop을 말한다")
+    try: os.remove(p(CTX, "owner"))
+    except OSError: pass
+    tg(v.P, "push", "-q", "-u", "origin", "feat/login")
+
+    # PR 검사: 출시 PR(→ main)은 develop에서 올린 것만 통과한다. 상태 이름은 harness-team-release
+    feat = cap(tg(v.P, "rev-parse", "feat/login").out); dev = cap(tg(v.P, "rev-parse", "origin/develop").out)
+    run(["git", "--git-dir", remote, "update-ref", "refs/pull/4/head", feat], merge=True)
+    ci = t("ci-dev." + str(time.time_ns())); run(["git", "clone", "-q", remote, ci], merge=True)     # Actions가 base(develop)를 체크아웃한 폴더
+    want(cap(tg(ci, "branch", "--show-current").out), "develop", "CI는 develop을 체크아웃한다")
+    pr = lambda n, ref, sha, to, repo="o/r": {"number": n, "head": {"sha": sha, "ref": ref, "repo": {"full_name": repo}}, "base": {"ref": to}}
+    ans = {"/git/ref/heads/develop": (200, {"object": {"sha": dev}}), "/statuses/": (201, {})}
+    r, st = _ci_run(ci, "pull_request_target", {"pull_request": pr(1, "develop", dev, "main")}, ans)
+    want(r.rc, 0, f"CI: 출시 PR을 본다: {r.out[-300:]}")
+    want(st.statuses(), [(dev, "success", "harness-team-release")], "CI: develop → main PR은 통과(harness-team-release)")
+    has((st.calls[-1][2] or {}).get("description", ""), "Create a merge commit", "CI: 통과 표시에 병합 방식 안내"); has(read(t("summary.md")), "출시 PR 통과", "CI: 요약에 출시 PR")
+    r, st = _ci_run(ci, "pull_request_target", {"pull_request": pr(2, "feat/login", feat, "main")}, ans)
+    want(st.statuses(), [(feat, "failure", "harness-team-release")], "CI: 작업 브랜치 → main PR은 실패(harness-team은 건드리지 않는다)")
+    has((st.calls[-1][2] or {}).get("description", ""), "대상 브랜치를 develop로 바꾸세요", "CI: 대상 브랜치를 바꾸라는 안내")
+    r, st = _ci_run(ci, "pull_request_target", {"pull_request": pr(3, "develop", dev, "main", repo="x/fork")}, ans)
+    want(st.statuses(), [(dev, "failure", "harness-team-release")], "CI: 포크의 develop에서 온 출시 PR은 받지 않는다")
+    r, st = _ci_run(ci, "pull_request_target", {"pull_request": pr(4, "feat/login", feat, "develop")}, ans)
+    want(st.statuses(), [(feat, "failure", "harness-team")], "CI: 작업 브랜치 → develop PR은 평소 검사를 받는다(끝내지 않아 실패, 상태 이름은 harness-team)")
+    r, st = _ci_run(ci, "pull_request_target", {"pull_request": pr(5, "feat/login", feat, "staging")}, ans)
+    want(st.statuses(), [], "CI: base도 release도 아닌 브랜치로 가는 PR에는 상태를 쓰지 않는다")
+    r, st = _ci_run(ci, "push", {"ref": "refs/heads/develop"}, dict(ans, **{"/pulls?": (200, [pr(4, "feat/login", feat, "develop")])}))
+    want(st.statuses(), [(feat, "failure", "harness-team")], "CI: develop에 push되면 열린 PR을 다시 검사한다")
+    has(next((pth for m, pth, b in st.calls if "/pulls?" in pth), ""), "base=develop", "CI: 다시 검사할 PR은 develop으로 가는 것만 찾는다")
+    json_edit(os.path.join(ci, ".claude/harness.json"), lambda c: c["team"].pop("release"))
+    r, st = _ci_run(ci, "pull_request_target", {"pull_request": pr(1, "develop", dev, "main")}, ans)
+    want(st.statuses(), [], "CI: release를 적지 않은 팀에서는 main으로 가는 PR을 보지 않는다(상태를 쓰지 않는다)")
+
+
 ht.SECTIONS[:] = [
     ("팀: 설정과 보호 훅", sec_팀_설정과_보호, None),
     ("팀: 작업 흐름", sec_팀_작업_흐름, "팀: 설정과 보호 훅"),
     ("팀: PR 검사", sec_팀_PR_검사, "팀: 작업 흐름"),
+    ("팀: develop 구조", sec_팀_develop_구조, None),
 ]
 
 if __name__ == "__main__":

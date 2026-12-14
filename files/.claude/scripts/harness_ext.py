@@ -62,7 +62,7 @@ def _team_head(ROOT, team, okay, why, info):
                 "   이 창에서는 파일을 고치거나 커밋하지 말고(훅이 막습니다) 먼저 사용자에게 이 사실을 알리세요. 읽기는 됩니다. 아래 기록은 다른 작업의 것일 수 있습니다.")
     m, me = info.get("meta") or {}, L.user_name(ROOT)
     out = [f"[팀] 작업 {info['task']}({L.KIND_KO[info['kind']]} 작업) · 브랜치 {info['branch']} · 담당 {m.get('owner', '?')} · 범위 {', '.join(m.get('scope') or []) or '없음'}. "
-           "브랜치를 옮기거나 main을 합치는 일은 사용자가 터미널에서 .claude/scripts/task.py로 합니다. 끝난 작업의 결정은 .claude/tasks/에 있습니다."]
+           f"브랜치를 옮기거나 {team['base']}의 변경을 받는 일은 사용자가 터미널에서 .claude/scripts/task.py로 합니다. 끝난 작업의 결정은 .claude/tasks/에 있습니다."]
     if m.get("owner") and m["owner"] != me: out.append(f"!! 이 작업의 담당은 {m['owner']}입니다(지금 사용자: {me}). 사용자에게 알리세요.")
     try:
         ob = f"origin/{team['base']}"
@@ -394,6 +394,7 @@ def setup_problems(root, conf):
 
 
 def _workflow(T):
+    to = T["base"] + (", " + T["release"] if T.get("release") else "")     # release가 있으면 출시 PR도 본다(base에서 올린 것인지만)
     return f"""# 하네스 팀 방식의 PR 검사. setup.py가 만든 파일이다. 설명: .claude/docs/team.md
 # base 브랜치의 워크플로·스크립트·설정으로 돈다. PR의 코드는 체크아웃하지도 실행하지도 않는다(git으로 읽기만 한다).
 # 결과는 PR 머리 커밋의 커밋 상태 "harness-team"으로 남는다. 브랜치 보호의 필수 검사에 이 이름을 건다.
@@ -401,7 +402,7 @@ name: harness-team
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited]
-    branches: [{T["base"]}]
+    branches: [{to}]
   push:
     branches: [{T["base"]}]
 permissions:
@@ -466,7 +467,7 @@ def setup_apply(root, conf, check):
         elif not L.codeowners_ok(co, T): out.append(f".github/CODEOWNERS의 모든 줄의 소유자는 @{T['maintainer']}와 @{T['deputy']} 두 사람뿐이어야 하고 `* @{T['maintainer']} @{T['deputy']}` 줄이 있어야 합니다")
         wf = open(WF, encoding="utf-8").read() if os.path.exists(WF) else None
         if wf is None: out.append(".github/workflows/harness-team.yml이 없습니다")
-        elif wf != WORKFLOW: out.append(".github/workflows/harness-team.yml이 setup.py가 만드는 것과 다릅니다(base 이름이 바뀌었으면 지우고 setup.py를 다시 실행하세요)")
+        elif wf != WORKFLOW: out.append(".github/workflows/harness-team.yml이 setup.py가 만드는 것과 다릅니다(team.base나 team.release를 바꿨으면 지우고 setup.py를 다시 실행하세요)")
         if not gi_has(): out.append(".gitignore에 .claude/local/이 없습니다")
         if L.branch(root) == T["base"]:
             old = L.base_records(root, "HEAD")
@@ -491,3 +492,11 @@ GitHub에서 관리인이 한 번 할 일({T['base']} 브랜치 보호. Settings
   5. 위 보호를 켠 뒤에 요구사항·설계 PR을 올립니다(보호 전에 {T['base']}에 들어간 문서는 승인된 것으로 볼 근거가 없습니다)
 브랜치 보호를 쓸 수 없는 저장소에서는 검사가 표시로만 남습니다(권고 방식). 이때 "{T['base']}에 있는 것이 승인된 것"은 팀의 약속일 뿐입니다.
 작업은 터미널에서 .claude/scripts/task.py start feat/<이름> 으로 시작합니다. 설명: .claude/docs/team.md""")
+    if T.get("release"):
+        print(f"""
+출시 브랜치 {T['release']}({T['base']}에 모은 것을 PR로 올립니다). {T['release']}에도 브랜치 보호를 겁니다:
+  1. PR 필수(직접 push 금지) · 승인 1명 이상 · 코드 소유자 검토 필수 · 관리자도 예외 없음
+  2. 필수 상태 검사에 harness-team-release 추가({T['base']}에서 올린 PR만 통과합니다)
+  3. 출시 PR은 merge 버튼에서 Create a merge commit을 고릅니다(Squash로 합치면 다음 출시 PR에서 충돌이 납니다)
+  4. {T['release']}를 직접 고치는 급한 수정(hotfix)은 두지 않습니다. 고칠 것은 {T['base']}에서 작업 브랜치로 고친 뒤 다시 출시합니다
+저장소의 기본 브랜치(Settings → General → Default branch)는 {T['base']}로 둡니다. PR의 대상이 처음부터 {T['base']}로 잡힙니다.""")

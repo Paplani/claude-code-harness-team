@@ -40,7 +40,7 @@
 }
 ```
 
-- `maintainer`·`deputy`는 GitHub 로그인이다. 둘 다 채워져 있고 서로 달라야 하며 저장소 쓰기 권한이 있어야 한다. `base`는 저장소의 기본 브랜치여야 한다.
+- `maintainer`·`deputy`는 GitHub 로그인이다. 둘 다 채워져 있고 서로 달라야 하며 저장소 쓰기 권한이 있어야 한다. `base`는 저장소의 기본 브랜치여야 한다. 출시 브랜치를 따로 두는 develop 구조(`release`)는 19절에 있다.
 - 개인마다 다른 설정(검토 엔진 제외 등)은 환경 변수(`REVIEW_SKIP`)로 준다.
 - `setup.py`는 팀 방식이면 `.github/CODEOWNERS`(`* @maintainer @deputy`)와 워크플로, `.gitignore` 항목(`.claude/local/`)을 만들고 로컬 파일만 점검한다. GitHub에 걸 설정은 목록으로 안내만 한다(API를 부르지 않는다. `run.py`가 매번 부르는 점검이 네트워크에 기대지 않게).
 
@@ -329,3 +329,39 @@
 - C8: 재확인 결과에 `재확인 요약:` 줄이 없거나 읽을 수 없으면 실패. `claude-review.py`의 재확인 지시문에 이 줄을 더하는 것은 1인용에도 들어가는 변경이다(10절의 1인용 영향 목록에 넷째로 더한다).
 - `task.py reopen`도 시작할 때 `git fetch origin`을 해 본다(안 되면 경고하고 계속).
 - 쓸 수 없는 상태에서 세션의 `git add`·`commit`·`mv`·`rm`·`push`를 모두 막는다.
+
+## 19. develop 구조 (v1.1, 2026-12-14)
+
+**배경.** 처음 설계는 GitHub Flow(작업 브랜치 → main) 한 가지였다. 국내 팀플에서는 main / develop / feature 세 단이 익숙하고 팀마다 사정이 다르므로, 기본은 한 단으로 두고 develop 구조를 설정으로 고를 수 있게 했다.
+
+**사용자 결정(2026-12-14).**
+
+| 질문 | 결정 | 버린 안 |
+|---|---|---|
+| develop → main 출시 PR을 하네스가 검사하는가 | 출발 브랜치만 검사한다(develop에서 올린 것인가) | 검사하지 않고 문서로만 안내 |
+| main을 직접 고치는 hotfix를 허용하는가 | 허용하지 않는다 | `hotfix/` 브랜치 종류와 main → develop 되돌려 합치기 |
+
+**설계.**
+
+- 설정: `team.release`(없어도 된다). `base`와 달라야 한다. `base`는 지금처럼 "승인된 것이 모이는 곳"이고, 코드의 모든 판정은 원래부터 `base`를 읽으므로 `"base": "develop"`만으로 작업 흐름이 develop 기준이 된다.
+- 워크플로: `pull_request_target`의 대상 브랜치에 `release`를 더한다. 체크아웃하는 것은 여전히 `base`다(규칙과 스크립트는 base의 것).
+- 출시 PR 판정: PR의 대상이 `release`이면 머리 브랜치 이름이 `base`이고 머리 저장소가 이 저장소인지만 본다. 커밋을 받아 오지 않는다.
+- 상태 이름을 나눈다(`harness-team-release`). 커밋 상태는 PR이 아니라 커밋에 붙는다. 작업 브랜치 하나가 develop과 main 양쪽으로 PR을 열면 같은 커밋에 두 결과가 붙으므로, 이름이 같으면 잘못 연 PR의 실패가 정상 PR의 결과를 덮어쓴다. 반대로 `harness-team` 통과를 main의 필수 검사로 걸면 작업 브랜치가 develop을 건너뛰고 main에 들어갈 수 있다.
+- 승인 기록의 표시(`main@<커밋>`)와 안내 문구의 "main"을 `team.base`의 이름으로 바꿨다. `base`가 main인 팀은 달라지는 것이 없다.
+
+**오류 상황.**
+
+| 상황 | 표시 | 문구 | 할 일 |
+|---|---|---|---|
+| 작업 브랜치에서 main으로 PR을 열었다 | `harness-team-release` 실패 | main에는 develop에서 올린 PR만 받습니다. 이 PR의 대상 브랜치를 develop로 바꾸세요 | PR의 대상 브랜치를 바꾼다(검사가 다시 돈다) |
+| 포크의 develop에서 main으로 PR을 열었다 | `harness-team-release` 실패 | 위와 같음 | 받지 않는다 |
+| `release`가 `base`와 같거나 브랜치 이름이 아니다 | `setup.py --check` 실패, C12 실패 | team.release는 team.base와 다른 브랜치여야 합니다 / team.release에 출시 브랜치 이름을 적으세요 | `harness.json`을 고친다 |
+| `release`를 더했는데 워크플로가 옛것이다 | `setup.py --check` 실패 | harness-team.yml이 setup.py가 만드는 것과 다릅니다 | 지우고 `setup.py`를 다시 실행한다 |
+| 세션이 main(출시 브랜치)에서 쓰려 한다 | 훅이 막음 | 이 브랜치는 작업이 아닙니다(main) | `task.py start`로 작업을 만든다 |
+
+**알고 있는 한계.**
+
+- 출시 PR을 Squash로 합치는 것은 막지 못한다(검사는 병합 전에 돈다). 통과 표시와 `setup.py` 안내에 "Create a merge commit"을 적어 둔다.
+- 출시 PR의 승인자는 다른 PR과 같이 브랜치 보호와 CODEOWNERS가 강제한다. main에 보호를 걸지 않으면 `harness-team-release`는 표시로만 남는다.
+- 출시 PR의 내용은 다시 검사하지 않는다. develop에 들어올 때 검사받은 것으로 본다.
+- 실제 GitHub에서는 아직 돌려 보지 않았다(가짜 API 서버로 시험).

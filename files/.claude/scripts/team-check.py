@@ -9,6 +9,7 @@ PR의 코드는 체크아웃하지도 실행하지도 않는다. Git 객체를 �
   team-check.py ci
       GitHub Actions(.github/workflows/harness-team.yml)가 부른다. pull_request_target이면 그 PR을,
       base로의 push면 열려 있는 PR 전부를 검사해 PR 머리 커밋에 커밋 상태(harness-team)를 남기고 작업 요약을 적는다.
+      team.release가 있으면 그 브랜치로 가는 PR(출시 PR)은 base에서 올린 것인지만 보고 커밋 상태 harness-team-release를 남긴다.
 
 검사 항목(C는 실패, W는 경고):
   C1 브랜치 이름·작업 폴더·task.json   C2 기록 파일이 정리됨(finish)        C3 종류별로 바꿀 수 있는 파일
@@ -29,6 +30,7 @@ import team_lib as L
 
 nfc = lambda s: unicodedata.normalize("NFC", s)
 CONTEXT = "harness-team"
+RELEASE = "harness-team-release"                    # 출시 PR의 상태 이름. 커밋 상태는 PR이 아니라 커밋에 붙으므로, 같은 커밋이 base로 가는 PR의 결과(harness-team)를 덮어쓰지 않게 이름을 나눈다
 PERSONAL = "개인 파일(사용자지시.md · .env · status · ctx/ · .claude/local/)"
 
 
@@ -107,7 +109,7 @@ def run_checks(base, head, br, pre=False):
     if kind == "feat":
         diff = names("diff", "--name-only", "--no-renames", "-z", base, head, "--", *t["shared"])
         ready = lite or (L.on_base(ROOT, t, L.REQ, base) and L.on_base(ROOT, t, L.SUMMARY, base))
-        add("C6", not diff and ready, f"main의 설계가 바뀌었거나 아직 없습니다. `task.py reopen` → `sync` → `finish` 하세요" + (f" ({diff[0]})" if diff else ""))
+        add("C6", not diff and ready, f"{t['base']}의 설계가 바뀌었거나 아직 없습니다. `task.py reopen` → `sync` → `finish` 하세요" + (f" ({diff[0]})" if diff else ""))
         AP = nfc(".claude/handoff/승인기록.md")
         was = set((text_at(mb, AP) or "").splitlines())             # base에 있던 줄(1인용 때의 옛 승인)은 이 작업의 승인이 아니다
         ap = L.approval_state("\n".join(x for x in (text_at(head, rec(AP)) or "").splitlines() if x not in was))
@@ -130,7 +132,7 @@ def run_checks(base, head, br, pre=False):
         raw = [p for p in changed if L.is_shared(p, t) and L.show(ROOT, head, p) is not None and not L.doc_ready(L.show(ROOT, head, p), p)]
         add("C10", not raw, f"채우지 않은 곳이 있습니다: {', '.join(raw)}")
         if lite: skip("C11", "lite")
-        else: add("C11", not docs or L.on_base(ROOT, t, L.REQ, base), "요구사항이 먼저 main에 merge돼야 합니다")
+        else: add("C11", not docs or L.on_base(ROOT, t, L.REQ, base), f"요구사항이 먼저 {t['base']}에 merge돼야 합니다")
     else:
         for i in ("C9", "C10", "C11"): skip(i, "기능 작업")
 
@@ -154,7 +156,7 @@ def run_checks(base, head, br, pre=False):
         loose = [p for p in changed if not own(p) and not L.is_record(p) and not any(x in ("", ".") or p == x or p.startswith(x + "/") for x in tg)] if last_rev and "." not in tg else []
         if loose: add("W6", False, f"마지막 검토의 대상({', '.join(tg) or '없음'}) 밖에서 바뀐 파일이 있습니다: {', '.join(loose[:3])}" + (f" 외 {len(loose) - 3}개" if len(loose) > 3 else "") + ". 검토받지 않은 변경인지 확인하세요", warn=True)
         if last_rev and L.show(ROOT, last_rev, L.SUMMARY) != L.show(ROOT, base, L.SUMMARY):
-            add("W3", False, "구현 검토 뒤에 main의 설계가 바뀌었습니다. 영향이 없는지 확인하세요", warn=True)
+            add("W3", False, f"구현 검토 뒤에 {t['base']}의 설계가 바뀌었습니다. 영향이 없는지 확인하세요", warn=True)
     else:
         if L.REQ in changed and L.SUMMARY not in changed and L.on_base(ROOT, t, L.SUMMARY, base):
             add("W4", False, "요구사항을 바꿨는데 설계 요약은 그대로입니다. 영향이 없으면 PR 설명에 그렇게 적으세요", warn=True)
@@ -299,12 +301,20 @@ def cmd_ci():
         if out_:
             with open(out_, "a", encoding="utf-8") as f: f.write(text + "\n")
 
-    def post(sha, state, desc):
-        api("POST", f"/repos/{repo}/statuses/{sha}", {"state": state, "description": desc[:140], "context": CONTEXT, "target_url": url})
+    def post(sha, state, desc, context=CONTEXT):
+        api("POST", f"/repos/{repo}/statuses/{sha}", {"state": state, "description": desc[:140], "context": context, "target_url": url})
 
     def one(pr):
         n, sha, br = pr["number"], pr["head"]["sha"], pr["head"]["ref"]
         title = f"PR #{n} {br}"
+        if t["release"] and pr["base"]["ref"] == t["release"]:   # 출시 PR: 이 저장소의 base에서 올린 것만 받는다(커밋을 받아 오지 않고 이름으로만 판정한다)
+            if br == t["base"] and (pr["head"].get("repo") or {}).get("full_name") == repo:
+                post(sha, "success", f"{t['base']}에서 올린 출시 PR입니다. Create a merge commit으로 합치세요(Squash는 다음 출시 때 충돌이 납니다)", RELEASE)
+                note(f"### {title} → {t['release']} — 출시 PR 통과({t['base']}에서 올림). Create a merge commit으로 합치세요")
+            else:
+                post(sha, "failure", f"{t['release']}에는 {t['base']}에서 올린 PR만 받습니다. 이 PR의 대상 브랜치를 {t['base']}로 바꾸세요", RELEASE)
+                note(f"### {title} → {t['release']} — 받지 않는 PR({t['release']}에는 {t['base']}에서 올린 PR만 받습니다. 대상 브랜치를 {t['base']}로 바꾸세요)")
+            return
         if pr["base"]["ref"] != t["base"]:              # 다른 브랜치로 가는 PR: 검사 대상이 아니다. 같은 커밋이 base로 가는 PR에도 걸려 있을 수 있어 상태를 쓰지 않는다
             note(f"### {title} — 건너뜀({t['base']}로 가는 PR이 아닙니다)"); return
         if (pr["head"].get("repo") or {}).get("full_name") != repo:   # 커밋을 받아 오기 전에 판정한다

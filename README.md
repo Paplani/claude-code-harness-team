@@ -69,7 +69,7 @@ python3 claude-code-harness-team/install.py <내 프로젝트 폴더>
 
 ## 브랜치
 
-GitHub Flow를 씁니다. 오래 사는 브랜치는 `main` 하나이고, 나머지는 작업 하나를 위해 만들었다가 PR이 merge되면 끝나는 작업 브랜치입니다. `develop`이나 `release` 브랜치는 두지 않습니다.
+기본은 GitHub Flow입니다. 오래 사는 브랜치는 `main` 하나이고, 나머지는 작업 하나를 위해 만들었다가 PR이 merge되면 끝나는 작업 브랜치입니다. `develop`을 두고 싶은 팀은 아래 [develop 구조](#develop-구조-선택)를 고를 수 있습니다.
 
 | 브랜치 | 담는 것 | 바꿀 수 있는 것 | main에 들어가는 길 |
 |---|---|---|---|
@@ -111,6 +111,51 @@ gitGraph
 - **작업 브랜치 안은 1인용과 같습니다.** 인계·결정·독립 검토·관문을 그대로 씁니다. 작업을 끝내면 그 기록이 `.claude/tasks/<작업>/`으로 옮겨져 PR에서 관리인이 볼 수 있고, 브랜치끼리 기록 파일이 충돌하지 않습니다.
 
 **main 브랜치 보호에 켤 것** (`setup.py`가 같은 목록을 보여 줍니다): PR 필수, 승인 1명 이상, 코드 소유자 검토 필수, 새 커밋이 오면 지난 승인 무효, 필수 상태 검사 `harness-team`, 관리자도 예외 없음, 병합은 Squash와 Merge commit만.
+
+### develop 구조 (선택)
+
+작업을 `develop`에 모으고 `main`으로는 출시할 때만 올리는 구조입니다. `main`이 배포 서버에 물려 있거나, 팀이 `main` / `develop` / `feature` 세 단을 쓰기로 했을 때 고릅니다. `harness.json`에 이렇게 적습니다.
+
+```json
+"team": { "base": "develop", "release": "main", "maintainer": "…", "deputy": "…" }
+```
+
+```mermaid
+gitGraph
+    commit id: "하네스 설정"
+    branch develop
+    branch common/req
+    commit id: "요구사항"
+    checkout develop
+    merge common/req
+    branch feat/login
+    commit id: "로그인"
+    checkout develop
+    merge feat/login
+    checkout main
+    merge develop id: "출시 1"
+    checkout develop
+    branch feat/signup
+    commit id: "가입"
+    checkout develop
+    merge feat/signup
+    checkout main
+    merge develop id: "출시 2"
+```
+
+| | 한 단 (기본) | develop 구조 |
+|---|---|---|
+| 작업 브랜치가 갈라지고 합쳐지는 곳 | `main` | `develop` |
+| "승인된 것"이 있는 곳 | `main` | `develop` |
+| `main`에 들어가는 것 | 작업 PR | `develop`에서 올린 출시 PR만 |
+| PR 검사 | `harness-team` | 작업 PR은 `harness-team`, 출시 PR은 `harness-team-release` |
+
+- **위의 규칙은 그대로이고 "main" 자리가 "develop"이 됩니다.** `task.py`, 훅, PR 검사가 모두 `develop`을 기준으로 돕니다.
+- **`main`으로는 `develop`에서 올린 PR만 받습니다.** 작업 브랜치에서 `main`으로 PR을 열면 `harness-team-release` 검사가 실패로 표시됩니다. PR의 대상 브랜치를 `develop`으로 바꾸면 됩니다.
+- **출시 PR은 Create a merge commit으로 합칩니다.** Squash로 합치면 `main`과 `develop`의 이력이 갈라져 다음 출시 PR에서 충돌이 납니다.
+- **`main`을 직접 고치는 급한 수정(hotfix)은 두지 않습니다.** 고칠 것은 `develop`에서 작업 브랜치로 고친 뒤 다시 출시합니다.
+
+처음 한 번에서 달라지는 것은 세 가지입니다. 팀 설정을 `main`에 올린 뒤 `develop`을 만들어 저장소의 기본 브랜치로 바꾸고, 위의 브랜치 보호를 `develop`에 걸고, `main`에도 보호를 겁니다(PR 필수, 승인 1명 이상, 코드 소유자 검토 필수, 관리자도 예외 없음, 필수 상태 검사 `harness-team-release`). `setup.py`가 같은 내용을 보여 줍니다.
 
 ## 무엇을 막나
 
@@ -202,6 +247,7 @@ claude-code-harness-team/
 - **관문 ①·②는 작업자 본인이 승인합니다.** 실질 검증은 독립 검토와 관리인의 PR 승인이 맡습니다.
 - **한 폴더에서는 한 번에 한 작업만 합니다.** 여러 작업을 동시에 열려면 저장소를 따로 clone 합니다.
 - **지원하지 않는 것:** rebase, 작업 도중 브랜치 이름 바꾸기, 다른 사람의 끝나지 않은 브랜치 위에 작업 쌓기, GitHub가 아닌 곳.
+- **develop 구조에서 출시 PR의 병합 방식은 강제하지 못합니다.** 검사는 "`develop`에서 올렸는가"만 봅니다. Squash로 합치지 않는 것은 사람이 지켜야 합니다.
 - **아직 확인하지 않은 것:** PR 검사는 시험용 가짜 GitHub 서버로만 확인했습니다. 실제 GitHub 저장소의 PR과 브랜치 보호 아래에서는 아직 돌려 보지 않았습니다. 처음 적용할 때 첫 PR(요구사항)에서 `harness-team` 검사가 뜨고 통과하는지 확인하세요.
 
 ## 라이선스

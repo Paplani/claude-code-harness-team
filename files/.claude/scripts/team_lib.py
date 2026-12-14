@@ -38,6 +38,7 @@ def team(root, conf=None):
     if not isinstance(t, dict): return None
     out = dict(t)
     out["base"] = t["base"] if isinstance(t.get("base"), str) and t.get("base") else "main"
+    out["release"] = t["release"] if isinstance(t.get("release"), str) and t.get("release") else None   # 출시 브랜치(develop 구조). 없으면 base 한 단
     sh = t.get("shared")
     out["shared"] = [nfc(x) for x in sh] if isinstance(sh, list) and sh and all(isinstance(x, str) for x in sh) else list(SHARED_DEFAULT)
     return out
@@ -52,6 +53,10 @@ def team_problems(t):
     if not bad and t["maintainer"].lower() == t["deputy"].lower(): bad.append("team.maintainer와 team.deputy는 서로 다른 사람이어야 합니다")
     b = t.get("base", "main")
     if not isinstance(b, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", b): bad.append("team.base에 기본 브랜치 이름을 적으세요(예: main)")
+    if t.get("release") is not None:                            # develop 구조: base(예: develop)에 모으고 release(예: main)로 출시한다
+        rl = t["release"]
+        if not isinstance(rl, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", rl): bad.append("team.release에 출시 브랜치 이름을 적으세요(예: main). 쓰지 않으면 이 줄을 지우세요")
+        elif rl == b: bad.append("team.release는 team.base와 다른 브랜치여야 합니다(예: base는 develop, release는 main)")
     sh = t.get("shared", list(SHARED_DEFAULT))
     if not isinstance(sh, list) or not all(isinstance(x, str) and x and not x.startswith(("/", "~")) and ".." not in x.split("/") for x in sh):
         bad.append("team.shared는 저장소 기준 경로의 목록으로 적으세요")

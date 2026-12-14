@@ -1,4 +1,4 @@
-# 팀 방식 (팀 부가 기능 v1.0)
+# 팀 방식 (팀 부가 기능 v1.1)
 
 한 팀의 여러 명이 같은 프로젝트를 동시에 작업할 때 쓴다. 1인용 하네스(v9.1 이상)에 팀 부가 기능(claude-code-harness-team)을 얹고 `.claude/harness.json`에 `team` 절을 적으면 켜진다. 절이 없으면 1인용 그대로다(팀 규칙은 하나도 돌지 않는다).
 왜 이렇게 만들었는지는 [`team-design.md`](team-design.md)에 있다(설계 근거. 평소에는 읽지 않아도 된다).
@@ -22,6 +22,29 @@
 4. 보호를 건 **뒤에** 요구사항 PR(`common/…`) → 설계 PR(`common/…`) 순으로 올린다.
 
 브랜치 보호를 쓸 수 없는 저장소(GitHub 무료 요금제의 비공개 저장소 등)에서는 검사가 표시로만 남는다(권고 방식). 이때 "main에 있는 것이 승인된 것"은 팀의 약속일 뿐이다.
+
+이 문서는 기준 브랜치(`team.base`)를 `main`으로 두고 적었다. 아래 develop 구조에서는 이 문서의 "main"을 "develop"으로 읽는다(안내 문구와 승인 기록의 표시도 `develop`으로 나온다).
+
+## develop 구조로 쓰기 (선택)
+
+작업을 `develop`에 모으고 `main`으로는 출시할 때만 올리는 팀은 `release`를 적는다. 적지 않으면 위의 한 단 구조(작업 브랜치 → main) 그대로다.
+
+```json
+"team": { "base": "develop", "release": "main", "maintainer": "관리인-로그인", "deputy": "대리승인자-로그인" }
+```
+
+- **`base`(develop)가 "승인된 것이 모이는 곳"이다.** 작업 브랜치는 develop에서 갈라지고 PR도 develop으로 간다. `task.py`·훅·PR 검사 `harness-team`이 모두 develop을 기준으로 돈다.
+- **`release`(main)로는 출시 PR만 간다.** develop에서 main으로 올린 PR만 받는다. PR 검사가 "이 저장소의 develop에서 올렸는가"만 보고 커밋 상태 `harness-team-release`를 남긴다. 작업 브랜치에서 main으로 올린 PR은 실패로 표시된다(대상 브랜치를 develop으로 바꾼다).
+- **출시 PR은 Create a merge commit으로 합친다.** Squash로 합치면 main과 develop의 이력이 갈라져 다음 출시 PR에서 충돌이 난다.
+- **main을 직접 고치는 급한 수정(hotfix)은 두지 않는다.** 고칠 것은 develop에서 작업 브랜치로 고친 뒤 다시 출시한다.
+- 세션은 main과 develop 어느 쪽에서도 파일을 쓰지 못한다(작업 브랜치에서만 쓴다).
+
+처음 한 번에서 달라지는 것:
+
+1. 팀 설정을 main에 올린 뒤 main에서 `develop` 브랜치를 만들어 올리고, 저장소의 기본 브랜치(Settings → General → Default branch)를 `develop`으로 바꾼다. PR의 대상이 처음부터 develop으로 잡힌다.
+2. develop에 위 3번의 브랜치 보호를 건다(필수 상태 검사 `harness-team`).
+3. main에도 브랜치 보호를 건다: PR 필수 · 승인 1명 이상 · 코드 소유자 검토 필수 · 관리자도 예외 없음 · 필수 상태 검사 `harness-team-release`.
+4. 이미 한 단 구조로 쓰던 팀이 바꿀 때는 공통 작업 PR로 `harness.json`을 고치고 `.github/workflows/harness-team.yml`을 지운 뒤 `setup.py`를 다시 실행해 함께 올린다.
 
 ## 작업 순서 (팀원. 모두 터미널에서)
 
@@ -55,7 +78,7 @@ Claude 세션이 쓰는 Git 명령은 읽는 명령과 `add`·`commit`(`--amend`
 ## 승인
 
 - **요구사항·설계·성공 기준:** 채팅의 승인 말이 아니라 **공통 작업 PR을 관리인이 승인**하는 것이 승인이다(관리인이 올린 PR은 대리 승인자가 승인). 관리인이 없을 때는 대리 승인자가 다른 사람의 PR을 승인할 수 있다. 승인받은 뒤 merge 버튼은 작성자가 눌러도 된다.
-- `task.py start`·`sync`가 main의 상태를 작업 브랜치의 `승인기록.md`에 옮겨 적는다(`… | 설계 확인 | 승인 | <지문> | main@<커밋>`). 그래서 1인용의 잠금(관문 ⓪ 전 설계 문서, 설계 확인 전 앱 코드, 승인된 성공 기준)이 그대로 돈다.
+- `task.py start`·`sync`가 main의 상태를 작업 브랜치의 `승인기록.md`에 옮겨 적는다(`… | 설계 확인 | 승인 | <지문> | main@<커밋>`. `main` 자리에는 `team.base`의 이름이 온다). 그래서 1인용의 잠금(관문 ⓪ 전 설계 문서, 설계 확인 전 앱 코드, 승인된 성공 기준)이 그대로 돈다.
 - **기능 브랜치에서 채팅으로 받는 승인은 `관문 ① 승인`·`관문 ② 승인`뿐이다**(작업자 본인이 한다. 기록에 승인자 이름이 붙는다). 공통 브랜치는 승인 말을 받지 않는다.
 - `요구가 바뀌었어`는 승인을 취소하지 않는다. 설계를 바꾸려면 공통 작업 브랜치에서 PR을 올린다. 요구사항을 바꾸는 PR은 설계 요약도 같은 PR에서 다룬다(바꾸지 않으면 경고 W4).
 - main의 설계가 바뀌면 열려 있는 기능 PR은 C6에 걸린다: `reopen` → `sync` → `finish`. 코드를 바꾸지 않았다면 다시 검토받지 않고 경고(W3)만 뜬다.
@@ -100,3 +123,4 @@ base(main)의 스크립트와 설정으로 돈다. PR의 코드는 실행하지 
 - PR 검사는 "누가 승인했는가"를 보지 않는다. 그것은 브랜치 보호와 CODEOWNERS가 한다(없으면 권고 방식).
 - 검토 결과의 내용이 진짜인지는 검사하지 못한다. 관리인이 PR에서 `.claude/tasks/<작업>/reviews/`를 본다.
 - Git 2.38 이상이 필요하다(`git merge-tree --write-tree`).
+- develop 구조: 출시 PR의 병합 방식(Create a merge commit)은 검사로 강제하지 못한다. 출시 PR의 검사는 "develop에서 올렸는가" 하나뿐이고, 그 안의 내용은 develop에 들어올 때 이미 검사받은 것으로 본다.

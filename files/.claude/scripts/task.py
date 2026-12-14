@@ -196,15 +196,15 @@ def git_row_to_head():
 
 
 def write_approvals(kind):
-    """main의 승인 상태를 승인기록.md에 옮겨 적는다(달라진 것만). 적은 줄의 목록."""
+    """base의 승인 상태를 승인기록.md에 옮겨 적는다(달라진 것만). 적은 줄의 목록."""
     cur, add, at = L.approval_state(read(A)), [], short(OB)
     for name, h in L.base_approvals(ROOT, T, kind):
         c = cur.get(name)
         st, ch = (c[2], c[3]) if c else ("", "")
         if h is not None:
-            if st != "승인" or (name == "설계 확인" and ch != h): add.append(f"- {L.now()} | {name} | 승인 | {h} | main@{at}")
+            if st != "승인" or (name == "설계 확인" and ch != h): add.append(f"- {L.now()} | {name} | 승인 | {h} | {T['base']}@{at}")
         elif st == "승인":
-            add.append(f"- {L.now()} | {name} | 취소 | {ch or '없음'} | main@{at}")
+            add.append(f"- {L.now()} | {name} | 취소 | {ch or '없음'} | {T['base']}@{at}")
     if add:
         new = not os.path.exists(P(A))
         os.makedirs(os.path.dirname(P(A)), exist_ok=True)
