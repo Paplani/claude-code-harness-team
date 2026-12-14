@@ -31,7 +31,7 @@ python3 claude-code-harness-team/install.py <내 프로젝트 폴더>
    "team": { "base": "main", "maintainer": "관리인-GitHub-로그인", "deputy": "대리승인자-GitHub-로그인" }
    ```
 2. `.claude/scripts/setup.py`를 실행합니다. `.github/CODEOWNERS`와 PR 검사 워크플로(`.github/workflows/harness-team.yml`)가 만들어집니다. 커밋해 main에 올립니다.
-3. GitHub에서 main 브랜치 보호를 겁니다. `setup.py`가 켤 항목을 보여 줍니다(PR 필수, 코드 소유자 검토, 필수 검사 `harness-team` 등).
+3. GitHub에서 main 브랜치 보호를 겁니다. `setup.py`가 켤 항목을 보여 줍니다(목록은 아래 [브랜치](#브랜치)).
 4. 그 뒤에 요구사항 PR, 설계 PR 순으로 올립니다.
 
 1인용으로 쓰던 저장소라면 main에 남은 인계·승인 기록·검토 결과를 먼저 치웁니다(`setup.py --check`가 알려 줍니다). 남아 있으면 옛 승인이 모든 작업 브랜치에 들어오기 때문입니다.
@@ -49,16 +49,54 @@ python3 claude-code-harness-team/install.py <내 프로젝트 폴더>
 | PR에서 고칠 것이 나옴 | `task.py reopen` → 고침 → `task.py finish` → `git push --force-with-lease origin <브랜치>` |
 | 작업 목록 | `task.py list` |
 
-## 규칙 네 가지
+## 브랜치
 
-- **브랜치 하나가 작업 하나이고 담당은 한 명입니다.** 기능은 `feat/<이름>`, 요구사항·설계·설정은 `common/<이름>`입니다. 기능 브랜치는 코드만, 공통 브랜치는 문서와 설정만 바꿉니다.
-- **main에 있는 것이 승인된 것입니다.** 요구사항·설계는 관리인이 승인한 PR로만 main에 들어갑니다. 관리인이 올린 PR은 대리 승인자가 승인합니다. 기능 브랜치 안의 관문 ①·②는 작업자 본인이 채팅으로 승인합니다.
+GitHub Flow를 씁니다. 오래 사는 브랜치는 `main` 하나이고, 나머지는 작업 하나를 위해 만들었다가 PR이 merge되면 끝나는 작업 브랜치입니다. `develop`이나 `release` 브랜치는 두지 않습니다.
+
+| 브랜치 | 담는 것 | 바꿀 수 있는 것 | main에 들어가는 길 |
+|---|---|---|---|
+| `main` | 승인된 것 | 직접 쓰지 않습니다 | |
+| `common/<이름>` | 요구사항·설계·설정 변경 하나 | 요구사항·설계 문서, 하네스 파일, `.github/` | PR → `harness-team` 검사 → 관리인 승인 |
+| `feat/<이름>` | 기능 하나 | 앱 코드(범위를 적었으면 그 안만) | PR → `harness-team` 검사 → 관리인 승인 |
+
+```mermaid
+gitGraph
+    commit id: "하네스 설정"
+    branch common/req
+    commit id: "요구사항"
+    checkout main
+    merge common/req
+    branch common/design
+    commit id: "설계"
+    checkout main
+    merge common/design
+    branch feat/login
+    commit id: "로그인"
+    checkout main
+    branch feat/signup
+    commit id: "가입"
+    checkout main
+    merge feat/login
+    checkout feat/signup
+    merge main id: "task.py sync"
+    commit id: "가입 마무리"
+    checkout main
+    merge feat/signup
+```
+
+- **브랜치 하나가 작업 하나이고 담당은 한 명입니다.** 이름은 `feat/` 또는 `common/` 뒤에 영문 소문자·숫자·`-`·`_`로 40자까지 적습니다. 한 번 쓴 이름은 다시 쓰지 않습니다.
+- **순서가 있습니다.** 요구사항 PR이 먼저, 그다음 설계 PR, 그 뒤에 기능 브랜치들이 동시에 갑니다. 설계가 main에 들어오기 전에는 기능 브랜치에서 코드를 쓸 수 없습니다.
+- **main에 있는 것이 승인된 것입니다.** 관리인이 승인한 PR로만 main에 들어갑니다. 관리인이 올린 PR은 대리 승인자가 승인합니다. 기능 브랜치 안의 관문 ①·②는 작업자 본인이 채팅으로 승인합니다.
+- **main의 변경은 `task.py sync`로 받습니다.** main을 작업 브랜치에 merge 합니다(rebase는 쓰지 않습니다). 도중에 설계가 바뀌면 열려 있는 기능 브랜치는 `sync`를 해야 PR 검사를 통과합니다.
+- **PR은 Squash 또는 Merge commit으로 합칩니다.** Rebase and merge는 끕니다. 고쳐서 다시 올릴 때는 `task.py reopen` → 고침 → `task.py finish` 뒤에 `git push --force-with-lease`를 씁니다(`git pull`은 하지 않습니다).
+- **브랜치는 사람이 터미널에서 `task.py`로 다룹니다.** Claude 세션은 브랜치를 만들거나 옮기거나 합치지 못하고(훅이 막습니다), 커밋과 지금 브랜치의 push만 합니다.
 - **작업 브랜치 안은 1인용과 같습니다.** 인계·결정·독립 검토·관문을 그대로 씁니다. 작업을 끝내면 그 기록이 `.claude/tasks/<작업>/`으로 옮겨져 PR에서 관리인이 볼 수 있고, 브랜치끼리 기록 파일이 충돌하지 않습니다.
-- **브랜치는 사람이 터미널에서 다룹니다.** Claude 세션은 브랜치를 만들거나 옮기거나 합치지 못하고(훅이 막습니다), 커밋과 지금 브랜치의 push만 합니다.
+
+**main 브랜치 보호에 켤 것** (`setup.py`가 같은 목록을 보여 줍니다): PR 필수, 승인 1명 이상, 코드 소유자 검토 필수, 새 커밋이 오면 지난 승인 무효, 필수 상태 검사 `harness-team`, 관리자도 예외 없음, 병합은 Squash와 Merge commit만.
 
 ## 무엇을 막나
 
-세 겹으로 지킵니다. 내 컴퓨터의 훅, PR 검사, GitHub의 브랜치 보호입니다.
+세 겹으로 지킵니다. 내 컴퓨터의 훅, PR 검사, GitHub의 브랜치 보호입니다(그림은 아래 [구성과 설계](#구성과-설계)).
 
 | 대상 | 동작 |
 |---|---|
@@ -91,7 +129,40 @@ python3 claude-code-harness-team/install.py <내 프로젝트 폴더>
 | `harness.json을 읽지 못해 부가 기능이 켜져 있는지 알 수 없습니다` | `harness.json`의 문법이 틀렸습니다. 고치고 `setup.py --check`로 확인합니다. 그때까지 쓰기·커밋·기록이 멈춥니다 |
 | `team 절의 모양이 틀렸습니다` | `team` 절을 `{ "base": …, "maintainer": …, "deputy": … }` 꼴로 고치고 `setup.py --check`로 확인합니다. 그때까지 쓰기·커밋·기록이 멈춥니다 |
 
-## 이 저장소의 구성
+## 구성과 설계
+
+```mermaid
+flowchart LR
+    subgraph PC["내 컴퓨터 (팀원마다)"]
+        U["사용자"] -->|"task.py"| B["작업 브랜치"]
+        S["Claude 세션"] -->|"쓰기 · 명령"| H{{"① 훅"}}
+        H -->|"허용한 것만"| B
+    end
+    subgraph GH["GitHub"]
+        PR["Pull Request"] --> C{{"② PR 검사<br/>harness-team"}} --> P{{"③ 브랜치 보호<br/>관리인 승인"}} --> M(["main"])
+    end
+    B -->|"git push"| PR
+    M -.->|"task.py sync"| B
+```
+
+| 겹 | 어디서 도나 | 무엇을 보나 | 믿을 수 있는 정도 |
+|---|---|---|---|
+| ① 훅 | 각자의 컴퓨터, 세션이 도구를 쓸 때마다 | 작업 종류·범위 밖 쓰기, 세션의 브랜치 이동, 쓸 수 없는 상태의 쓰기 | 세션의 실수를 막습니다. 각자 끌 수 있어 최종 판정은 아닙니다 |
+| ② PR 검사 | GitHub Actions, main으로 가는 PR마다 | 파일 규칙, 관문 승인, 독립 검토, 지적 처리, 검토 뒤 코드 변경 | main에 있는 스크립트로 돌고 PR의 코드는 실행하지 않습니다 |
+| ③ 브랜치 보호 | GitHub 설정, merge 할 때 | 관리인(또는 대리 승인자)의 승인, 검사 통과 | 누가 승인했는지는 여기서만 강제합니다 |
+
+**이렇게 만든 이유**
+
+- **승인자를 파일에 적지 않고 GitHub의 PR 승인에 맡깁니다.** 파일에 적은 이름은 누구나 고칠 수 있어서, "누가 승인했는가"를 강제할 수 있는 곳은 브랜치 보호뿐입니다. 그래서 "main에 있는 것이 승인된 것"으로 정했습니다.
+- **작업 중에는 기록 파일의 자리를 바꾸지 않습니다.** 인계·승인 기록·검토 결과는 1인용과 같은 자리에 두고, 끝낼 때만 `.claude/tasks/<작업>/`으로 옮깁니다. 1인용의 훅과 스크립트가 그대로 돌고, main에서는 작업마다 폴더가 달라 충돌하지 않습니다.
+- **main의 승인 상태를 작업 브랜치의 승인 기록에 옮겨 적습니다.** `task.py start`와 `sync`가 "요구사항·설계가 main에 있다"를 승인 줄로 적어, 1인용의 잠금(관문 ⓪ 전 설계 문서, 설계 확인 전 앱 코드)이 팀에서도 그대로 돕니다.
+- **브랜치 이동은 세션이 아니라 사람이 합니다.** 세션이 연 채로 브랜치가 바뀌면 인계와 개인 기록이 다른 작업 것과 섞입니다. `task.py`는 세션이 끝난 상태에서만 돌고, 개인 기록을 작업별로 치워 두었다가 꺼냅니다.
+- **사용자가 한 말의 원문은 개인 것으로 두고 커밋하지 않습니다.** 팀이 공유하는 것은 결정(`decisions.md`)입니다.
+- **팀 규칙은 1인용 저장소에 넣지 않습니다.** 1인용의 훅과 스크립트는 `.claude/scripts/harness_ext.py`가 있을 때만 그 안의 함수를 부릅니다(연결 지점). 1인용만 쓰는 사람에게는 팀 파일이 가지 않습니다.
+
+초안별 검토 지적과 처리, 오류 상황 표, PR 검사 항목의 근거까지 담은 전체 설계 기록은 [`team-design.md`](files/.claude/docs/team-design.md)에, 명령과 검사 항목 전체는 [`team.md`](files/.claude/docs/team.md)에 있습니다.
+
+**이 저장소의 파일**
 
 ```
 claude-code-harness-team/
@@ -109,9 +180,7 @@ claude-code-harness-team/
         └── team-design.md  # 이렇게 만든 이유(설계 기록)
 ```
 
-1인용 하네스의 훅과 스크립트는 `.claude/scripts/harness_ext.py`가 있을 때만 그 안의 함수를 부릅니다(연결 지점). 그래서 팀 규칙은 모두 이 저장소에 있고, 1인용 저장소에는 팀 코드가 없습니다.
-
-**시험**: 팀 부가 기능을 얹은 프로젝트(또는 1인용 하네스 저장소의 복사본)에서 `.claude/scripts/team-test.py -v`를 돌립니다. 임시 복사본에서 400여 가지를 검사하며 2분쯤 걸립니다.
+**시험**: 팀 부가 기능을 얹은 프로젝트(또는 1인용 하네스 저장소의 복사본)에서 `.claude/scripts/team-test.py -v`를 돌립니다. 임시 복사본에서 500여 가지를 검사하며 2분쯤 걸립니다.
 
 ## 라이선스
 
