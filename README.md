@@ -133,17 +133,11 @@ gitGraph
 
 ```mermaid
 flowchart LR
-    subgraph PC["내 컴퓨터 (팀원마다)"]
-        U["사용자"] -->|"task.py"| B["작업 브랜치"]
-        S["Claude 세션"] -->|"쓰기 · 명령"| H{{"① 훅"}}
-        H -->|"허용한 것만"| B
-    end
-    subgraph GH["GitHub"]
-        PR["Pull Request"] --> C{{"② PR 검사<br/>harness-team"}} --> P{{"③ 브랜치 보호<br/>관리인 승인"}} --> M(["main"])
-    end
-    B -->|"git push"| PR
+    S["Claude 세션"] --> H{{"① 훅"}} --> B["작업 브랜치"] -->|"push"| C{{"② PR 검사"}} --> P{{"③ 브랜치 보호"}} --> M(["main"])
     M -.->|"task.py sync"| B
 ```
+
+①은 각자의 컴퓨터에서, ②와 ③은 GitHub에서 돕니다. 브랜치를 만들고 옮기고 끝내는 일은 사용자가 터미널에서 `task.py`로 합니다.
 
 | 겹 | 어디서 도나 | 무엇을 보나 | 믿을 수 있는 정도 |
 |---|---|---|---|
