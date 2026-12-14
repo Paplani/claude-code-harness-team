@@ -1,0 +1,35 @@
+name: team-test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 팀 부가 기능
+        uses: actions/checkout@v4
+        with:
+          path: team
+      - name: 1인용 하네스
+        uses: actions/checkout@v4
+        with:
+          repository: Paplani/claude-code-harness
+          path: core
+      - name: Git 사용자 설정(시험이 임시 저장소에 커밋함)
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+          git config --global init.defaultBranch main
+      - name: 얹기
+        run: |
+          python3 team/install.py core
+          python3 team/install.py core --check
+      - name: 팀 시험
+        working-directory: core
+        run: python3 .claude/scripts/team-test.py -v
+      - name: 1인용의 부가 기능 연결 시험(얹은 상태에서)
+        working-directory: core
+        run: python3 .claude/scripts/harness-test.py -v --only "v9.1"
